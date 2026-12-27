@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Open Roads 3D — Car Simulator</title>
+<style>
+:root{--glass:rgba(9,16,25,.78);--line:rgba(255,255,255,.18);--gold:#ffd27a}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff;font-family:system-ui,Segoe UI,Arial}
+#game{position:fixed;inset:0}canvas{display:block}
+.panel{background:var(--glass);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:15px;box-shadow:0 10px 35px #0005}
+#brand{position:absolute;top:14px;left:14px;padding:10px 14px;font-weight:900;letter-spacing:1.5px}#brand small{display:block;color:#a9c2d0;font-size:10px;letter-spacing:2px}
+#hud{position:absolute;top:14px;right:14px;padding:12px 15px;min-width:145px;text-align:right;font-variant-numeric:tabular-nums}#speed{font-size:28px;font-weight:900}#speed small{font-size:11px;color:#9fb3c2}#zone{font-size:11px;color:var(--gold);letter-spacing:1px}
+#menu{position:absolute;left:14px;top:90px;width:min(250px,45vw);padding:13px}#menu h3{margin:0 0 9px;font-size:13px;letter-spacing:1px}#cars{display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:44vh;overflow:auto}
+.car{background:#ffffff12;color:white;border:1px solid #ffffff20;border-radius:8px;padding:8px 6px;text-align:left;font-size:11px;cursor:pointer}.car.active{border-color:var(--gold);background:#ffd27a22}.car b{display:block;font-size:12px}
+#actions{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}button{cursor:pointer}#actions button,.topbtn{background:#ffffff18;color:white;border:1px solid #ffffff2b;border-radius:8px;padding:8px 10px;font-size:11px}
+#help{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:9px 14px;color:#d7e1e8;font-size:11px;white-space:nowrap}
+#touch{position:absolute;bottom:20px;right:15px;display:none;gap:8px;align-items:end}#touch button{width:54px;height:54px;border-radius:50%;background:#07111dcc;border:1px solid #ffffff55;color:#fff;font-size:18px}
+#touch .stack{display:grid;gap:7px}#toast{position:absolute;top:80px;left:50%;transform:translateX(-50%);padding:9px 14px;opacity:0;transition:opacity .25s;pointer-events:none}
+@media(max-width:700px){#touch{display:flex}#help{bottom:90px;font-size:10px}#menu{top:78px;width:190px}#cars{max-height:35vh}#brand{font-size:12px}#hud{min-width:112px;padding:9px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="brand" class="panel">OPEN ROADS <span style="color:#ffd27a">3D</span><small>FREE ROAM CAR SIMULATOR</small></div>
+<div id="hud" class="panel"><div id="zone">COUNTRYSIDE</div><div id="speed">000 <small>KM/H</small></div><div id="carname" style="font-size:11px;color:#c2d0dc">Maruti Alto</div></div>
+<div id="menu" class="panel"><h3>GARAGE · ALL CARS FREE</h3><div id="cars"></div><div id="actions"><button id="camera">CAMERA: OUTSIDE</button><button id="reset">RESET CAR</button></div></div>
+<div id="help" class="panel">WASD / ARROWS · DRIVE & STEER　 SPACE · BRAKE　 C · CAMERA　 SHIFT · BOOST</div>
+<div id="touch"><div class="stack"><button data-key="ArrowLeft">◀</button><button data-key="ArrowRight">▶</button></div><div class="stack"><button data-key="ArrowUp">▲</button><button data-key="ArrowDown">▼</button></div></div>
+<div id="toast" class="panel"></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const root=document.querySelector('#game');
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9bbbc7);scene.fog=new THREE.FogExp2(0xb5c6c2,.00165);
+const camera=new THREE.PerspectiveCamera(68,innerWidth/innerHeight,.1,1800);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+renderer.outputColorSpace=THREE.SRGBColorSpace;root.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xd9efff,0x536047,1.55));
+const sun=new THREE.DirectionalLight(0xffd6a0,3.0);sun.position.set(-180,260,120);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-220;sun.shadow.camera.right=220;sun.shadow.camera.top=220;sun.shadow.camera.bottom=-220;sun.shadow.bias=-.00025;scene.add(sun);
+const mat=(color,rough=.78,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});
+const groundMat=mat(0x71865b),roadMat=mat(0x343a3d),lineMat=mat(0xe8dfc5),waterMat=new THREE.MeshPhysicalMaterial({color:0x267f9a,roughness:.22,metalness:.18,transparent:true,opacity:.91,clearcoat:1,clearcoatRoughness:.12});
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1500,1500,1,1),groundMat);ground.rotation.x=-Math.PI/2;ground.position.y=-.12;ground.receiveShadow=true;scene.add(ground);
+// Gently rolling procedural terrain patches
+const terrainGeo=new THREE.PlaneGeometry(1500,1500,120,120);terrainGeo.rotateX(-Math.PI/2);
+const pos=terrainGeo.attributes.position;for(let i=0;i<pos.count;i++){let x=pos.getX(i),z=pos.getZ(i);let h=Math.sin(x*.012)*1.7+Math.cos(z*.014)*1.3+Math.sin((x+z)*.008)*1.5;pos.setY(i,h*.52)}
+terrainGeo.computeVertexNormals();ground.geometry.dispose();ground.geometry=terrainGeo;
+// broad road network
+function road(x,z,w,d,rot=0){let m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),roadMat);m.rotation.x=-Math.PI/2;m.rotation.z=rot;m.position.set(x,.08,z);m.receiveShadow=true;scene.add(m);
+ let count=Math.floor((rot===0?w:d)/12);for(let i=0;i<count;i++){let dash=new THREE.Mesh(new THREE.PlaneGeometry(4,.16),lineMat);dash.rotation.x=-Math.PI/2;dash.rotation.z=rot;dash.position.set(x+(rot===0?-w/2+6+i*12:0),.095,z+(rot===0?0:-d/2+6+i*12));scene.add(dash)}}
+road(0,0,1000,13);road(-170,130,13,520);road(220,-80,13,620);road(40,-260,700,12);road(370,100,500,12,Math.PI/2);
+// Ocean coast
+const ocean=new THREE.Mesh(new THREE.PlaneGeometry(520,900,1,1),waterMat);ocean.rotation.x=-Math.PI/2;ocean.position.set(620,-.3,-10);scene.add(ocean);
+const shore=mat(0xc7b58a);let beach=new THREE.Mesh(new THREE.PlaneGeometry(55,900),shore);beach.rotation.x=-Math.PI/2;beach.position.set(350,-.04,-10);scene.add(beach);
+// procedural tree instancing
+const trunkGeo=new THREE.CylinderGeometry(.22,.34,4,6),leafGeo=new THREE.ConeGeometry(2.2,7,7);
+const trunkMat=mat(0x59432d),leafMats=[mat(0x315b3b),mat(0x416b3d),mat(0x567746)];
+function forestCluster(cx,cz,count,spread){const trunks=new THREE.InstancedMesh(trunkGeo,trunkMat,count),leaves=leafMats.map(m=>new THREE.InstancedMesh(leafGeo,m,count));let dummy=new THREE.Object3D();for(let i=0;i<count;i++){let x=cx+(Math.random()-.5)*spread,z=cz+(Math.random()-.5)*spread;if(Math.abs(x)<70&&Math.abs(z)<35) x+=100;let h=3+Math.random()*3;dummy.position.set(x,h/2,z);dummy.scale.setScalar(.7+Math.random()*.8);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);dummy.position.y=h+2;dummy.scale.setScalar(.7+Math.random()*.9);dummy.updateMatrix();leaves[Math.floor(Math.random()*3)].setMatrixAt(i,dummy.matrix)}trunks.castShadow=true;scene.add(trunks);leaves.forEach(l=>{l.castShadow=true;scene.add(l)})}
+forestCluster(-300,-100,850,500);forestCluster(-360,300,650,430);forestCluster(100,-420,500,400);forestCluster(430,-300,230,250);
+// rural homes and urban buildings
+function building(x,z,w,h,d,color){let b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(color,.88));b.position.set(x,h/2,z);b.castShadow=true;b.receiveShadow=true;scene.add(b);let roof=new THREE.Mesh(new THREE.BoxGeometry(w+1,.6,d+1),mat(0x59483c));roof.position.set(x,h+.3,z);roof.castShadow=true;scene.add(roof);for(let yy=2;yy<h-1;yy+=3)for(let xx=-w/2+1.5;xx<w/2;xx+=3){let win=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.2),mat(0x8cb9c6,.3,.2));win.position.set(x+xx,yy,z+d/2+.012);scene.add(win)}}
+for(let i=0;i<18;i++){let x=-210+Math.random()*130,z=-30+Math.random()*220;building(x,z,7+Math.random()*4,4+Math.random()*3,7,0xb79a72)}
+for(let i=0;i<42;i++){let x=120+Math.random()*210,z=-210+Math.random()*230;if(Math.abs(z)<20)z+=35;building(x,z,12+Math.random()*10,12+Math.random()*48,12+Math.random()*10,[0x7d8990,0x9b9b91,0x647d89,0xb2a18b][i%4])}
+// street lights
+for(let i=0;i<24;i++){let x=-200+i*18;let pole=new THREE.Mesh(new THREE.CylinderGeometry(.12,.16,7,7),mat(0x303b40));pole.position.set(x,3.5,9);scene.add(pole);let arm=new THREE.Mesh(new THREE.BoxGeometry(2,.15,.15),mat(0x303b40));arm.position.set(x+1,6.7,9);scene.add(arm)}
+// cars
+const carNames=['Maruti Alto','Mahindra Thar','BMW','Mercedes-Benz','Mahindra Scorpio','Tata Curvv','Land Rover Defender','Jaguar','Maruti WagonR','Hyundai Creta'];
+const colors=[0xd83d36,0x668b45,0x2365c7,0xaaaaad,0x343a42,0x9d3151,0x9a9b8e,0x244c65,0xe3b83e,0xeeeeea];
+let carIndex=0,car,carBody,velocity=0,steer=0,camMode=0;
+function makeCar(index){if(car)scene.remove(car);car=new THREE.Group();let body=new THREE.Group();car.add(body);carBody=body;let suv=[1,4,6,8,9].includes(index),length=suv?4.5:4,width=suv?2:1.85,height=suv?1.05:.78;
+let shell=new THREE.Mesh(new THREE.BoxGeometry(width,height,length),new THREE.MeshPhysicalMaterial({color:colors[index],roughness:.28,metalness:.48,clearcoat:.9}));shell.position.y=1.05;shell.castShadow=true;body.add(shell);
+let cabin=new THREE.Mesh(new THREE.BoxGeometry(width*.84,suv?1.05:.85,length*.48),new THREE.MeshPhysicalMaterial({color:0x263b48,roughness:.2,metalness:.35,transparent:true,opacity:.88}));cabin.position.set(0,1.86,-.12);cabin.castShadow=true;body.add(cabin);
+let roof=new THREE.Mesh(new THREE.BoxGeometry(width*.87,.12,length*.5),mat(colors[index],.3,.5));roof.position.set(0,2.4,-.12);body.add(roof);
+let bumperMat=mat(0x252a2d,.4,.4);for(let z of [-length/2-.06,length/2+.06]){let bumper=new THREE.Mesh(new THREE.BoxGeometry(width*1.02,.22,.18),bumperMat);bumper.position.set(0,.62,z);body.add(bumper)}
+let wheelGeo=new THREE.CylinderGeometry(.43,.43,.3,16);for(let x of [-width/2-.03,width/2+.03])for(let z of [-length*.32,length*.32]){let wh=new THREE.Mesh(wheelGeo,mat(0x17191b,.85));wh.rotation.z=Math.PI/2;wh.position.set(x,.48,z);wh.castShadow=true;body.add(wh);let hub=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.31,12),mat(0x9da8ad,.25,.8));hub.rotation.z=Math.PI/2;hub.position.copy(wh.position);body.add(hub)}
+let glass=mat(0xc4e3e9,.15,.2);for(let x of [-.58,.58]){let light=new THREE.Mesh(new THREE.BoxGeometry(.38,.2,.08),glass);light.position.set(x,.98,length/2+.07);body.add(light)}
+car.position.set(0,0,0);scene.add(car);document.querySelector('#carname').textContent=carNames[index];document.querySelectorAll('.car').forEach((el,i)=>el.classList.toggle('active',i===index));toast(carNames[index]+' selected — FREE TO DRIVE')}
+const carsEl=document.querySelector('#cars');carNames.forEach((n,i)=>{let b=document.createElement('button');b.className='car';b.innerHTML='<b>'+n+'</b><span style="color:#9db0bd">UNLOCKED · FREE</span>';b.onclick=()=>{carIndex=i;makeCar(i)};carsEl.appendChild(b)});makeCar(0);
+// dust / exhaust particles
+const particleGeo=new THREE.BufferGeometry(),particleCount=180,particlePositions=new Float32Array(particleCount*3);for(let i=0;i<particleCount;i++){particlePositions[i*3]=9999;particlePositions[i*3+1]=-100;particlePositions[i*3+2]=9999}particleGeo.setAttribute('position',new THREE.BufferAttribute(particlePositions,3));const particles=new THREE.Points(particleGeo,new THREE.PointsMaterial({color:0xd9c7a3,size:.65,transparent:true,opacity:.55,depthWrite:false}));scene.add(particles);let pCursor=0;
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='c')toggleCamera()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.querySelectorAll('[data-key]').forEach(b=>{let k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k.toLowerCase()]=true});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k.toLowerCase()]=false))});
+function toggleCamera(){camMode=1-camMode;document.querySelector('#camera').textContent='CAMERA: '+(camMode?'INSIDE':'OUTSIDE')}document.querySelector('#camera').onclick=toggleCamera;
+document.querySelector('#reset').onclick=()=>{car.position.set(0,0,0);car.rotation.y=0;velocity=0;toast('Car reset')};
+function toast(t){let el=document.querySelector('#toast');el.textContent=t;el.style.opacity=1;clearTimeout(window._toast);window._toast=setTimeout(()=>el.style.opacity=0,1500)}
+function zoneName(){let x=car.position.x,z=car.position.z;if(x>310)return 'OCEAN COAST';if(x>90&&z>-250&&z<80)return 'URBAN DISTRICT';if(x<-140&&z>-100&&z<260)return 'RURAL VILLAGE';if(x<-100||z<-250)return 'DEEP FOREST';return 'COUNTRYSIDE'}
+const clock=new THREE.Clock();let speedDisplay=0;
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.04);let forward=keys['w']||keys['arrowup'],back=keys['s']||keys['arrowdown'],left=keys['a']||keys['arrowleft'],right=keys['d']||keys['arrowright'],brake=keys[' '],boost=keys['shift'];
+if(forward)velocity+= (boost?30:17)*dt;else if(back)velocity-=23*dt;else velocity*=Math.pow(.986,dt*60);if(brake)velocity*=Math.pow(.90,dt*60);velocity=THREE.MathUtils.clamp(velocity,-18,boost?62:42);
+let steerInput=(left?1:0)-(right?1:0);steer=THREE.MathUtils.damp(steer,steerInput,.13,dt*60);car.rotation.y+=steer*velocity*.012*dt;let dir=new THREE.Vector3(Math.sin(car.rotation.y),0,Math.cos(car.rotation.y));car.position.addScaledVector(dir,velocity*dt);car.position.x=THREE.MathUtils.clamp(car.position.x,-690,690);car.position.z=THREE.MathUtils.clamp(car.position.z,-690,690);
+let target;if(camMode===0){target=car.position.clone().add(new THREE.Vector3(-dir.x*10,6,-dir.z*10));camera.position.lerp(target,1-Math.pow(.001,dt));camera.lookAt(car.position.clone().add(new THREE.Vector3(0,1.1,0)))}else{let eye=car.position.clone().add(new THREE.Vector3(0,2.1,0)).add(dir.clone().multiplyScalar(.45));camera.position.lerp(eye,.28);camera.lookAt(eye.clone().add(dir.clone().multiplyScalar(30)).add(new THREE.Vector3(0,-.4,0)))}
+let kmh=Math.round(Math.abs(velocity)*3.6);document.querySelector('#speed').innerHTML=String(kmh).padStart(3,'0')+' <small>KM/H</small>';document.querySelector('#zone').textContent=zoneName();
+sun.position.set(car.position.x-180,260,car.position.z+120);sun.target.position.copy(car.position);sun.target.updateMatrixWorld();
+if(Math.abs(velocity)>5&&Math.random()<.65){let a=particleGeo.attributes.position;let p=pCursor++%particleCount;a.setXYZ(p,car.position.x-dir.x*2+(Math.random()-.5),.3+Math.random()*.6,car.position.z-dir.z*2+(Math.random()-.5));a.needsUpdate=true}
+let a=particleGeo.attributes.position;for(let i=0;i<particleCount;i++){if(a.getY(i)>-50){a.setY(i,a.getY(i)+dt*.8);if(a.getY(i)>3)a.setY(i,-100)}}a.needsUpdate=true;
+renderer.render(scene,camera)}
+animate();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7))});
+</script>
+</body></html>
